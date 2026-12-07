@@ -29,6 +29,16 @@ on:
         type: boolean
         required: false
         default: false
+      sandbox:
+        description: 'Sandbox image: SLIM_IMAGE, TRIM_BUILD_TOOLS and BAKE_SETUP_WIZARD on, tag gets -sandbox (use components: erpnext)'
+        type: boolean
+        required: false
+        default: false
+
+env:
+  SLIM_IMAGE: ${{ github.event.inputs.sandbox == 'true' && 'true' || 'false' }}
+  TRIM_BUILD_TOOLS: ${{ github.event.inputs.sandbox == 'true' && 'true' || 'false' }}
+  BAKE_SETUP_WIZARD: ${{ github.event.inputs.sandbox == 'true' && 'true' || 'false' }}
 
 jobs:
   setup:
@@ -65,6 +75,9 @@ jobs:
             IMAGE_TAG="$REF_NAME"
           fi
           IMAGE_TAG="${IMAGE_TAG//\//-}"
+          if [[ "${{ github.event.inputs.sandbox }}" == "true" ]]; then
+            IMAGE_TAG="${IMAGE_TAG}-sandbox"
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "image_tag=$IMAGE_TAG" >> "$GITHUB_OUTPUT"
 
