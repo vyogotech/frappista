@@ -206,6 +206,8 @@ RUN --mount=type=cache,id=pip-${TARGETARCH},target=/var/lib/redis/.cache/pip,uid
 # Setup Frappe
 WORKDIR /home/frappe
 ARG FRAPPE_BRANCH=version-16
+# v2 change 9 switch: remove sub-frontend build tools after building (sandbox images).
+ARG TRIM_BUILD_TOOLS=false
 ARG FRAPPE_PATH=https://github.com/frappe/frappe
 ENV FRAPPE_BRANCH=${FRAPPE_BRANCH}
 
@@ -230,6 +232,7 @@ RUN --mount=type=cache,id=pip-${FRAPPE_BRANCH}-${TARGETARCH},target=/var/lib/red
     /home/frappe/frappe-bench && \
     cd /home/frappe/frappe-bench && \
     find apps -mindepth 1 -path "*/.git" | xargs rm -fr && \
+    if [ "$TRIM_BUILD_TOOLS" = "true" ]; then rm -rf apps/frappe/flow/node_modules; fi && \
     chown -R 1001:0 . && chmod -R ug+rwX . && \
     bench set-config --global redis_cache "redis://localhost:6379" && \
     bench set-config --global redis_queue "redis://localhost:6379" && \
