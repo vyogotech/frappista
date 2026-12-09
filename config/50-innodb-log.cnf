@@ -1,0 +1,5 @@
+[mysqld]
+# Installed only with SLIM_IMAGE=true: smaller InnoDB redo log (MariaDB 10.11
+# default 96 MB). Set before the site database is created, so the image never
+# stores the big one.
+innodb_log_file_size=16M

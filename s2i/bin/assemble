@@ -298,7 +298,15 @@ fi
 
 log "Building assets for bench..."
 cd "$bench_dir"
-bench build --production
+if [[ "${TRIM_BUILD_TOOLS:-false}" == "true" ]]; then
+    # v2 change 9: Frappe was built in the base image; build only the other apps,
+    # so Frappe's Flow/Studio build tools are not installed again here.
+    other_apps=$(ls -1 apps | grep -vx frappe | paste -sd, -)
+    log "Building assets for: $other_apps"
+    bench build --production --apps "$other_apps"
+else
+    bench build --production
+fi
 
 # Site creation
 cd "$bench_dir"
@@ -329,6 +337,60 @@ fi
 
 log "Clearing Frappe cache..."
 bench --site "$site_name" clear-cache || true
+# v2 change 8: run the setup wizard at build time (sandbox images), so a new sandbox
+# does not run it at start. Same code as FrappeForge's finish-setup (tools/bench.py).
+if [[ "${BAKE_SETUP_WIZARD:-false}" == "true" ]]; then
+    log "Running the setup wizard at build time..."
+    cd "$bench_dir"
+    bench --site "$site_name" console > /tmp/ffsetup.log 2>&1 <<'PYEOF'
+import datetime, json as _json, os
+import frappe
+done = frappe.is_setup_complete()
+changed = []
+if not done:
+    from frappe.desk.page.setup_wizard.setup_wizard import setup_complete
+    country = os.environ.get("FRAPPEFORGE_SETUP_COUNTRY") or "India"
+    today = datetime.date.today()
+    if country == "India":
+        start = datetime.date(today.year if today.month >= 4 else today.year - 1, 4, 1)
+        end = datetime.date(start.year + 1, 3, 31)
+    else:
+        start, end = datetime.date(today.year, 1, 1), datetime.date(today.year, 12, 31)
+    args = {
+        "language": "English",
+        "country": country,
+        "timezone": os.environ.get("FRAPPEFORGE_SETUP_TIMEZONE") or "Asia/Kolkata",
+        "currency": os.environ.get("FRAPPEFORGE_SETUP_CURRENCY") or "INR",
+        "company_name": os.environ.get("FRAPPEFORGE_SETUP_COMPANY") or "FrappeForge Dev",
+        "company_abbr": os.environ.get("FRAPPEFORGE_SETUP_COMPANY_ABBR") or "FFD",
+        "chart_of_accounts": "Standard",
+        "fy_start_date": start.isoformat(),
+        "fy_end_date": end.isoformat(),
+        "enable_telemetry": 0,
+    }
+    result = setup_complete(_json.dumps(args))
+    frappe.db.commit()
+    done = frappe.is_setup_complete()
+    changed.append("wizard:" + str((result or {}).get("status")))
+home = frappe.db.get_default("desktop:home_page")
+if done and home in (None, "", "setup-wizard"):
+    frappe.db.set_default("desktop:home_page", "workspace")
+    changed.append("home_page")
+if done and not frappe.db.get_single_value("System Settings", "setup_complete"):
+    frappe.db.set_single_value("System Settings", "setup_complete", 1)
+    changed.append("system_settings")
+frappe.db.commit()
+if changed:
+    frappe.clear_cache()
+print("FF" + "SETUP=" + _json.dumps({"complete": bool(done), "changed": changed}))
+PYEOF
+    grep -o 'FFSETUP=.*' /tmp/ffsetup.log || true
+    grep -q 'FFSETUP={"complete": true' /tmp/ffsetup.log || { tail -20 /tmp/ffsetup.log; echo "setup wizard did not complete"; exit 1; }
+    log "Processing jobs queued by the setup wizard..."
+    bench worker --burst
+    log "encryption_key in site_config after setup: $(grep -c encryption_key sites/$site_name/site_config.json)"
+fi
+
 log "Flushing Redis cache and queue..."
 redis-cli flushall || true
 
@@ -352,6 +414,14 @@ fi
 
 #important to cleanup the redis entries to avoid assets serving
 redis-cli flushall 
+
+# v2 change 9: remove the sub-frontend build tools of the apps built here (only needed
+# to rebuild those apps' own frontends; the built files stay). Frappe's stay as they are.
+if [[ "${TRIM_BUILD_TOOLS:-false}" == "true" ]]; then
+    cd "$bench_dir"
+    log "Removing sub-frontend build tools: $(find apps -mindepth 3 -maxdepth 3 -type d -name node_modules ! -path 'apps/frappe/*' | tr '\n' ' ')"
+    find apps -mindepth 3 -maxdepth 3 -type d -name node_modules ! -path 'apps/frappe/*' -prune -exec rm -rf {} +
+fi
 
 # Clean up build caches so they never get committed to the image layer
 log "Cleaning up build caches (yarn, pip, uv, npm, node-gyp)..."

@@ -7,6 +7,13 @@ IMAGE_TAG?=$(FRAPPE_VERSION)
 CONTAINER ?= $(shell command -v podman 2>/dev/null || command -v docker 2>/dev/null)
 CONTAINERFILE ?= Containerfile
 
+# Sandbox image switches, off by default (see Containerfile and s2i/bin/assemble).
+SLIM_IMAGE ?= false
+TRIM_BUILD_TOOLS ?= false
+BAKE_SETUP_WIZARD ?= false
+SWITCH_BUILD_ARGS = --build-arg SLIM_IMAGE=$(SLIM_IMAGE) --build-arg TRIM_BUILD_TOOLS=$(TRIM_BUILD_TOOLS)
+SWITCH_S2I_ENV = -e TRIM_BUILD_TOOLS=$(TRIM_BUILD_TOOLS) -e BAKE_SETUP_WIZARD=$(BAKE_SETUP_WIZARD)
+
 ifeq ($(CONTAINER),)
 $(error No container engine found. Install podman or docker.)
 endif
@@ -48,18 +55,18 @@ help:
 # Build for current architecture
 .PHONY: build
 build:
-	$(CONTAINER) build -f $(CONTAINERFILE) -t $(LOCAL_IMAGE_NAME) . --build-arg FRAPPE_BRANCH=$(FRAPPE_BRANCH) --build-arg TARGETARCH=$(shell uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+	$(CONTAINER) build -f $(CONTAINERFILE) -t $(LOCAL_IMAGE_NAME) . --build-arg FRAPPE_BRANCH=$(FRAPPE_BRANCH) --build-arg TARGETARCH=$(shell uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/') $(SWITCH_BUILD_ARGS)
 
 # Build for AMD64
 .PHONY: build-amd64
 build-amd64:
-	$(CONTAINER) build -f $(CONTAINERFILE) --platform=linux/amd64 -t $(LOCAL_IMAGE_NAME)-amd64 . --build-arg FRAPPE_BRANCH=$(FRAPPE_BRANCH) --build-arg TARGETARCH=amd64
+	$(CONTAINER) build -f $(CONTAINERFILE) --platform=linux/amd64 -t $(LOCAL_IMAGE_NAME)-amd64 . --build-arg FRAPPE_BRANCH=$(FRAPPE_BRANCH) --build-arg TARGETARCH=amd64 $(SWITCH_BUILD_ARGS)
 
 # Build for ARM64
 .PHONY: build-arm64
 build-arm64:
 	@echo "Building $(LOCAL_IMAGE_NAME)-arm64 with FRAPPE_VERSION=$(FRAPPE_VERSION)"
-	$(CONTAINER) build -f $(CONTAINERFILE) --platform=linux/arm64 -t $(LOCAL_IMAGE_NAME)-arm64 . --build-arg FRAPPE_BRANCH=$(FRAPPE_BRANCH) --build-arg TARGETARCH=arm64
+	$(CONTAINER) build -f $(CONTAINERFILE) --platform=linux/arm64 -t $(LOCAL_IMAGE_NAME)-arm64 . --build-arg FRAPPE_BRANCH=$(FRAPPE_BRANCH) --build-arg TARGETARCH=arm64 $(SWITCH_BUILD_ARGS)
 	@echo "Build completed. Verifying image was created:"
 	$(CONTAINER) images $(LOCAL_IMAGE_NAME)-arm64
 
@@ -142,13 +149,13 @@ push-frappe-app:
 # ERPNext builds
 .PHONY: erpnext erpnext-amd64 erpnext-arm64
 erpnext:
-	./s2i-podman.sh test/erpnext $(LOCAL_ERP_IMAGE_NAME) $(LOCAL_IMAGE_NAME) --frappe-branch=$(FRAPPE_BRANCH)
+	./s2i-podman.sh test/erpnext $(LOCAL_ERP_IMAGE_NAME) $(LOCAL_IMAGE_NAME) --frappe-branch=$(FRAPPE_BRANCH) $(SWITCH_S2I_ENV)
 
 erpnext-amd64: build-amd64
-	./s2i-podman.sh --arch amd64 test/erpnext $(LOCAL_ERP_IMAGE_NAME)-amd64 $(LOCAL_IMAGE_NAME)-amd64 --frappe-branch=$(FRAPPE_BRANCH)
+	./s2i-podman.sh --arch amd64 test/erpnext $(LOCAL_ERP_IMAGE_NAME)-amd64 $(LOCAL_IMAGE_NAME)-amd64 --frappe-branch=$(FRAPPE_BRANCH) $(SWITCH_S2I_ENV)
 
 erpnext-arm64: build-arm64
-	./s2i-podman.sh --arch arm64 test/erpnext $(LOCAL_ERP_IMAGE_NAME)-arm64 $(LOCAL_IMAGE_NAME)-arm64 --frappe-branch=$(FRAPPE_BRANCH)
+	./s2i-podman.sh --arch arm64 test/erpnext $(LOCAL_ERP_IMAGE_NAME)-arm64 $(LOCAL_IMAGE_NAME)-arm64 --frappe-branch=$(FRAPPE_BRANCH) $(SWITCH_S2I_ENV)
 
 # Remove ERPNext manifests
 .PHONY: remove-erpnext-manifests

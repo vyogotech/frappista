@@ -2,6 +2,9 @@
 FROM almalinux:9 AS builder
 USER root
 ARG TARGETARCH
+# SLIM_IMAGE=true: no docs or optional extras for system packages, and a 16 MB
+# InnoDB redo log (MariaDB default 96 MB). Off by default.
+ARG SLIM_IMAGE=false
 
 ENV APP_ROOT=/opt/app-root \
     MYSQL_UID=27 \
@@ -18,8 +21,9 @@ LABEL io.k8s.description="Single Node Environment for ERPNext" \
 
 # Install base dependencies
 RUN --mount=type=cache,id=dnf-${TARGETARCH},target=/var/cache/dnf,uid=0,gid=0 \
+    SLIM="" && if [ "$SLIM_IMAGE" = "true" ]; then SLIM="--setopt=install_weak_deps=False --nodocs"; fi && \
     dnf -y module enable mariadb:10.11 && \
-    dnf install -y mariadb mariadb-server mariadb-server-utils mariadb-devel && \
+    dnf install -y $SLIM mariadb mariadb-server mariadb-server-utils mariadb-devel && \
     mkdir -p /var/lib/mysql && \
     mkdir -p /var/run/mariadb && \
     chown -R ${MYSQL_UID}:${MYSQL_UID} /var/lib/mysql /var/run/mariadb && \
@@ -27,7 +31,7 @@ RUN --mount=type=cache,id=dnf-${TARGETARCH},target=/var/cache/dnf,uid=0,gid=0 \
     useradd -u ${FRAPPE_UID} -r -g 0 -d /home/frappe -s /sbin/nologin -c "Default Application User" default && \
     mkdir -p /home/frappe && \
     chown ${FRAPPE_UID}:0 /home/frappe && \
-    dnf -y install https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm \
+    dnf -y $SLIM install https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm \
     wget \
     vim \
     git \
@@ -48,9 +52,10 @@ RUN --mount=type=cache,id=dnf-${TARGETARCH},target=/var/cache/dnf,uid=0,gid=0 \
 
 # Install wkhtmltopdf
 RUN --mount=type=cache,id=dnf-${TARGETARCH},target=/var/cache/dnf,uid=0,gid=0 \
-    dnf -y install jq && \
-    dnf -y install xorg-x11-fonts-75dpi && \
-    dnf -y install https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-3/wkhtmltox-0.12.6.1-3.almalinux9.$(uname -m).rpm && \
+    SLIM="" && if [ "$SLIM_IMAGE" = "true" ]; then SLIM="--setopt=install_weak_deps=False --nodocs"; fi && \
+    dnf -y $SLIM install jq && \
+    dnf -y $SLIM install xorg-x11-fonts-75dpi && \
+    dnf -y $SLIM install https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-3/wkhtmltox-0.12.6.1-3.almalinux9.$(uname -m).rpm && \
     dnf clean all
 
 # Setup Redis — compile from source with MALLOC=libc to avoid jemalloc segfaults
@@ -61,7 +66,8 @@ ENV REDIS_VERSION=7 \
 RUN --mount=type=cache,id=dnf-${TARGETARCH},target=/var/cache/dnf,uid=0,gid=0 \
     getent group redis &> /dev/null || groupadd -r redis &> /dev/null && \
     usermod -l redis -aG redis -c 'Redis Server' default &> /dev/null && \
-    dnf -y install policycoreutils make gcc && \
+    SLIM="" && if [ "$SLIM_IMAGE" = "true" ]; then SLIM="--setopt=install_weak_deps=False --nodocs"; fi && \
+    dnf -y $SLIM install policycoreutils make gcc && \
     dnf -y clean all --enablerepo='*'
 
 RUN --mount=type=cache,id=redis-${REDIS_SOURCE_VERSION}-${TARGETARCH},target=/tmp/redis-build \
@@ -163,6 +169,7 @@ RUN --mount=type=cache,id=dnf-${TARGETARCH},target=/var/cache/dnf,uid=0,gid=0 \
 # Stage 2: S2I scripts and Frappe setup
 FROM builder AS final
 USER root
+ARG SLIM_IMAGE=false
 
 # Set the environment variable for MySQL
 ENV MYSQL_ROOT_PASSWORD=ChangeMe
@@ -173,8 +180,10 @@ RUN if [ -f /usr/libexec/s2i/assemble ]; then mv /usr/libexec/s2i/assemble /usr/
 
 # Copy and setup S2I scripts
 COPY --chown=1001:0 ./s2i/bin/* /usr/libexec/s2i/
+COPY config/50-innodb-log.cnf /tmp/50-innodb-log.cnf
 RUN chmod +x /usr/libexec/s2i/* && \
-    chown 1001:0 /usr/libexec/s2i/*
+    chown 1001:0 /usr/libexec/s2i/* && \
+    if [ "$SLIM_IMAGE" = "true" ]; then mv /tmp/50-innodb-log.cnf /etc/my.cnf.d/; else rm /tmp/50-innodb-log.cnf; fi
 
 # Pre-create cache directories and set ownership so frappe user can write
 RUN mkdir -p /var/lib/redis/.cache /home/frappe/.cache /var/lib/redis/.npm /home/frappe/.npm && \
@@ -197,6 +206,8 @@ RUN --mount=type=cache,id=pip-${TARGETARCH},target=/var/lib/redis/.cache/pip,uid
 # Setup Frappe
 WORKDIR /home/frappe
 ARG FRAPPE_BRANCH=version-16
+# v2 change 9 switch: remove sub-frontend build tools after building (sandbox images).
+ARG TRIM_BUILD_TOOLS=false
 ARG FRAPPE_PATH=https://github.com/frappe/frappe
 ENV FRAPPE_BRANCH=${FRAPPE_BRANCH}
 
@@ -221,6 +232,7 @@ RUN --mount=type=cache,id=pip-${FRAPPE_BRANCH}-${TARGETARCH},target=/var/lib/red
     /home/frappe/frappe-bench && \
     cd /home/frappe/frappe-bench && \
     find apps -mindepth 1 -path "*/.git" | xargs rm -fr && \
+    if [ "$TRIM_BUILD_TOOLS" = "true" ]; then rm -rf apps/frappe/flow/node_modules; fi && \
     chown -R 1001:0 . && chmod -R ug+rwX . && \
     bench set-config --global redis_cache "redis://localhost:6379" && \
     bench set-config --global redis_queue "redis://localhost:6379" && \
