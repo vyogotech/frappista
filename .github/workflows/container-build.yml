@@ -616,11 +616,21 @@ jobs:
               FAIL=1
             fi
           done
+          WATCH_WAIT=0
+          WATCH_MAX=120
+          while ! echo "$PROCS" | grep -Eq "node(.+esbuild| .*esbuild)"; do
+            if [[ $WATCH_WAIT -ge $WATCH_MAX ]]; then
+              echo "::error::esbuild/watch is NOT running after waiting ${WATCH_MAX}s"
+              FAIL=1
+              break
+            fi
+            echo "  waiting for esbuild/watch... (${WATCH_WAIT}s)"
+            sleep 5
+            WATCH_WAIT=$((WATCH_WAIT + 5))
+            PROCS=$(podman exec sne-test ps aux)
+          done
           if echo "$PROCS" | grep -Eq "node(.+esbuild| .*esbuild)"; then
             echo "esbuild/watch: running"
-          else
-            echo "::error::esbuild/watch is NOT running"
-            FAIL=1
           fi
           if [[ $FAIL -eq 1 ]]; then
             podman logs sne-test | tail -50
@@ -763,11 +773,21 @@ jobs:
               FAIL=1
             fi
           done
+          WATCH_WAIT=0
+          WATCH_MAX=120
+          while ! echo "$PROCS" | grep -Eq "node(.+esbuild| .*esbuild)"; do
+            if [[ $WATCH_WAIT -ge $WATCH_MAX ]]; then
+              echo "::error::esbuild/watch is NOT running after waiting ${WATCH_MAX}s"
+              FAIL=1
+              break
+            fi
+            echo "  waiting for esbuild/watch... (${WATCH_WAIT}s)"
+            sleep 5
+            WATCH_WAIT=$((WATCH_WAIT + 5))
+            PROCS=$(podman exec sne-test ps aux)
+          done
           if echo "$PROCS" | grep -Eq "node(.+esbuild| .*esbuild)"; then
             echo "esbuild/watch: running"
-          else
-            echo "::error::esbuild/watch is NOT running"
-            FAIL=1
           fi
           if [[ $FAIL -eq 1 ]]; then
             podman logs sne-test | tail -50
@@ -901,11 +921,21 @@ jobs:
               FAIL=1
             fi
           done
+          WATCH_WAIT=0
+          WATCH_MAX=120
+          while ! echo "$PROCS" | grep -Eq "node(.+esbuild| .*esbuild)"; do
+            if [[ $WATCH_WAIT -ge $WATCH_MAX ]]; then
+              echo "::error::esbuild/watch is NOT running after waiting ${WATCH_MAX}s"
+              FAIL=1
+              break
+            fi
+            echo "  waiting for esbuild/watch... (${WATCH_WAIT}s)"
+            sleep 5
+            WATCH_WAIT=$((WATCH_WAIT + 5))
+            PROCS=$(podman exec sne-test ps aux)
+          done
           if echo "$PROCS" | grep -Eq "node(.+esbuild| .*esbuild)"; then
             echo "esbuild/watch: running"
-          else
-            echo "::error::esbuild/watch is NOT running"
-            FAIL=1
           fi
           if [[ $FAIL -eq 1 ]]; then
             podman logs sne-test | tail -50
